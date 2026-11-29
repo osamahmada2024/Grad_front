@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as signalR from '@microsoft/signalr'
+import { apiFetch, getSession, getSignalrTicket, type Session } from './auth'
+import Profile from './Profile'
+import Sessions from './Sessions'
 import type { Alert, AnalystStatus, LogEvent, Severity } from './types'
 
 const backendUrl = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/$/, '')
@@ -135,30 +138,31 @@ function eventHost(log: Alert) { return log.hostName?.trim() || 'Unknown host' }
 function Icon({ name }: { name: string }) { return <span className={`icon icon-${name}`} aria-hidden="true" /> }
 
 async function fetchTimeline(): Promise<LogTimeline> {
-  const response = await fetch(`${backendUrl}/api/logs/timeline?buckets=12`)
+  const response = await apiFetch(`/api/logs/timeline?buckets=12`)
   if (!response.ok) throw new Error(`Log timeline returned ${response.status}`)
   return response.json() as Promise<LogTimeline>
 }
 
 async function fetchSummary(): Promise<LogSummary> {
-  const response = await fetch(`${backendUrl}/api/logs/summary`)
+  const response = await apiFetch(`/api/logs/summary`)
   if (!response.ok) throw new Error(`Log summary returned ${response.status}`)
   return response.json() as Promise<LogSummary>
 }
 
 async function fetchHistory(): Promise<LogEvent[]> {
-  const response = await fetch(`${backendUrl}/api/logs?limit=1000&hours=6`)
+  const response = await apiFetch(`/api/logs?limit=1000&hours=6`)
   if (!response.ok) throw new Error(`Log history returned ${response.status}`)
   return response.json() as Promise<LogEvent[]>
 }
 
 async function fetchDbAlerts(): Promise<LogEvent[]> {
-  const response = await fetch(`${backendUrl}/api/logs/alerts?limit=2000`)
+  const response = await apiFetch(`/api/logs/alerts?limit=2000`)
   if (!response.ok) throw new Error(`Alert list returned ${response.status}`)
   return response.json() as Promise<LogEvent[]>
 }
 
-export default function App() {
+export default function App({ session, onSignedOut, initialError = '' }: { session: Session; onSignedOut: () => void; initialError?: string }) {
+  const [initialErrorState, setInitialError] = useState(initialError)
   const [events, setEvents] = useState<Alert[]>([])
   const [dbAlerts, setDbAlerts] = useState<Alert[]>([])
   const [timeline, setTimeline] = useState<LogTimeline | null>(null)
@@ -166,7 +170,7 @@ export default function App() {
   const [connected, setConnected] = useState(false)
   const [liveEnabled, setLiveEnabled] = useState(true)
   const liveRef = useRef(true)
-  const [activeView, setActiveView] = useState<'dashboard' | 'alerts' | 'mitre'>('dashboard')
+  const [activeView, setActiveView] = useState<'dashboard' | 'alerts' | 'mitre' | 'sessions' | 'profile'>('dashboard')
   const [selected, setSelected] = useState<Alert | null>(null)
   const [theme, setTheme] = useState<'dark' | 'light'>('dark')
   const [filter, setFilter] = useState<Severity | 'all'>('all')
@@ -192,8 +196,6 @@ export default function App() {
       }, 1200)
     }
 
-    // Global polling: refresh every page (dashboard, alerts, MITRE) directly from the
-    // database every 5 seconds, independent of SignalR events, so nothing stays stale.
     const poll = setInterval(() => {
       if (!liveRef.current) return
       void fetchSummary().then(data => { if (!disposed) setSummary(data) }).catch(() => undefined)
@@ -202,7 +204,33 @@ export default function App() {
       void fetchDbAlerts().then(logs => { if (!disposed) setDbAlerts(logs.map(toAlert)) }).catch(() => undefined)
     }, 5000)
 
-    const hub = new signalR.HubConnectionBuilder().withUrl(`${backendUrl}/logs`).withAutomaticReconnect().build()
+    // Live channel: connects with a short-lived ticket (never the access
+    // token in the URL), decodes the { type, id, ts, data } envelope, and
+    // cycles the connection before the session expires.
+    let hub: signalR.HubConnection | null = null
+    let expiryTimer: ReturnType<typeof setTimeout> | null = null
+
+    const startHub = async () => {
+      const ticketResponse = await getSignalrTicket().catch(() => null)
+      if (!ticketResponse) { setConnected(false); return }
+      hub = new signalR.HubConnectionBuilder()
+        .withUrl(`${backendUrl}/logs?ticket=${encodeURIComponent(ticketResponse.ticket)}`)
+        .withAutomaticReconnect()
+        .build()
+      bind(hub)
+      try {
+        await hub.start()
+        setConnected(true)
+      } catch { setConnected(false); return }
+
+      // Reconnect with a fresh ticket shortly before the session expires.
+      const expiresAt = Date.parse(ticketResponse.accessExpiresAt)
+      if (Number.isFinite(expiresAt)) {
+        const wait = Math.max(30_000, expiresAt - Date.now() - 60_000)
+        expiryTimer = setTimeout(() => { void hub?.stop(); void startHub() }, wait)
+      }
+    }
+
     const upsert = (log: LogEvent) => {
       if (!liveRef.current) return
       setEvents(current => {
@@ -214,20 +242,28 @@ export default function App() {
         return updated
       })
     }
-    hub.on('newLog', (log: LogEvent) => { upsert(log); queueTimelineRefresh() })
-    hub.on('logAnalyzed', upsert)
-    hub.on('logUpdated', upsert)
-    hub.onreconnecting(() => setConnected(false))
-    hub.onreconnected(() => { setConnected(true); void fetchHistory().then(logs => { if (!disposed) setEvents(current => mergeHistory(current, logs)) }).catch(() => undefined); void fetchTimeline().then(data => { if (!disposed) setTimeline(data) }).catch(() => undefined) })
-    hub.onclose(() => setConnected(false))
-    hub.start().then(() => setConnected(true)).catch(() => setConnected(false))
-    return () => { disposed = true; if (timelineRefresh) clearTimeout(timelineRefresh); clearInterval(poll); hub.stop() }
+    const bind = (connection: signalR.HubConnection) => {
+      connection.on('event.created', (envelope: { data: LogEvent }) => { upsert(envelope.data); queueTimelineRefresh() })
+      connection.on('event.analyzed', (envelope: { data: LogEvent }) => upsert(envelope.data))
+      connection.on('event.updated', (envelope: { data: LogEvent }) => upsert(envelope.data))
+      connection.onreconnecting(() => setConnected(false))
+      connection.onreconnected(() => { setConnected(true); void fetchHistory().then(logs => { if (!disposed) setEvents(current => mergeHistory(current, logs)) }).catch(() => undefined); void fetchTimeline().then(data => { if (!disposed) setTimeline(data) }).catch(() => undefined) })
+      connection.onclose(() => setConnected(false))
+    }
+    void startHub()
+    return () => {
+      disposed = true
+      if (timelineRefresh) clearTimeout(timelineRefresh)
+      clearInterval(poll)
+      if (expiryTimer) clearTimeout(expiryTimer)
+      void hub?.stop()
+    }
   }, [])
 
   useEffect(() => {
     if (!selected?.id || (selected.rawEvent !== undefined && selected.aiResult !== undefined)) return
     let active = true
-    fetch(`${backendUrl}/api/logs/${selected.id}`)
+    apiFetch(`/api/logs/${selected.id}`)
       .then(response => response.ok ? response.json() : null)
       .then((log: LogEvent | null) => {
         if (active && log) setEvents(items => items.map(item => item.id === log.id ? toAlert(log) : item))
@@ -268,7 +304,7 @@ export default function App() {
     setStatusSaving(true)
     setStatusError('')
     try {
-      const response = await fetch(`${backendUrl}/api/logs/${selected.id}/status`, {
+      const response = await apiFetch(`/api/logs/${selected.id}/status`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }),
       })
       if (!response.ok) throw new Error(`Status update returned ${response.status}`)
@@ -280,6 +316,10 @@ export default function App() {
     } finally { setStatusSaving(false) }
   }
 
+  function initials(name: string) {
+    return name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]?.toUpperCase()).join('') || '?'
+  }
+
   function toggleLive() {
     const enabled = !liveEnabled
     liveRef.current = enabled
@@ -287,17 +327,38 @@ export default function App() {
     if (enabled) void reloadHistory()
   }
 
-  const headerTitle = activeView === 'dashboard' ? 'Security dashboard' : activeView === 'alerts' ? 'Alerts' : 'MITRE ATT&CK'
+  const isSuperAdmin = session.user.role === 'super_admin'
+  const headerTitle = activeView === 'dashboard' ? 'Security dashboard'
+    : activeView === 'alerts' ? 'Alerts'
+    : activeView === 'mitre' ? 'MITRE ATT&CK'
+    : activeView === 'sessions' ? 'Sessions'
+    : 'Profile'
   return <div className="app-shell">
+    {initialErrorState && <div className="auth-banner" role="alert"><span>{initialErrorState}</span><button onClick={() => setInitialError('')}>×</button></div>}
     <aside className="sidebar">
-      <div className="brand"><span className="brand-mark">S</span><span>Sentinel<em>SOC</em></span></div>
+      <div className="brand"><span className="brand-mark">C</span><span>Cyroxen<em>.ai</em></span></div>
       <nav aria-label="Main navigation">
-        {([['dashboard', 'Dashboard'], ['alerts', 'Alerts'], ['mitre', 'MITRE ATT&CK']] as const).map(([id, label]) => <button key={id} className={activeView === id ? 'nav-item active' : 'nav-item'} onClick={() => setActiveView(id)}><Icon name={id} />{label}{id === 'alerts' && openCount > 0 && <b>{openCount}</b>}</button>)}
+        {([['dashboard', 'Dashboard'], ['alerts', 'Alerts'], ['mitre', 'MITRE ATT&CK'], ['sessions', 'Sessions'], ['profile', 'Profile']] as const)
+          .filter(([id]) => id !== 'sessions' || isSuperAdmin)
+          .map(([id, label]) => <button key={id} className={activeView === id ? 'nav-item active' : 'nav-item'} onClick={() => setActiveView(id)}><Icon name={id === 'profile' ? 'sun' : id} />{label}{id === 'alerts' && openCount > 0 && <b>{openCount}</b>}</button>)}
       </nav>
       <div className="sidebar-bottom">
         <button className="theme-toggle" onClick={() => setTheme(current => current === 'dark' ? 'light' : 'dark')}><Icon name="sun" />{theme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
         <button className={`live-toggle ${liveEnabled ? 'active' : ''}`} onClick={toggleLive} aria-pressed={liveEnabled}><i />{liveEnabled ? 'Live stream' : 'Resume stream'}</button>
         <div className={`connection ${connected ? 'online' : ''}`}><i />{connected ? (liveEnabled ? 'Connected to backend' : 'Connected · paused') : 'Awaiting backend'}</div>
+        <div className="user-chip">
+          <button className="user-chip-open" onClick={() => setActiveView('profile')}>
+            <span className="avatar" title={session.user.email}>
+              {session.user.photoUrl
+                ? <img src={session.user.photoUrl} alt="" referrerPolicy="no-referrer" />
+                : initials(session.user.displayName || session.user.email || 'A')}
+            </span>
+            <span className="user-chip-meta">
+              <span className="user-chip-name" title={session.user.email}>{session.user.displayName || session.user.email || 'Analyst'}</span>
+              <small>{session.user.role.replaceAll('_', ' ')}</small>
+            </span>
+          </button>
+        </div>
       </div>
     </aside>
     <main>
@@ -305,6 +366,8 @@ export default function App() {
       {activeView === 'dashboard' && <Dashboard events={events} alertEvents={alertEvents} timeline={timeline} summary={summary} counts={counts} openCount={openCount} onSelect={setSelected} onQueue={() => setActiveView('alerts')} />}
       {activeView === 'alerts' && <Alerts events={visible} alertCount={dbAlerts.length} filter={filter} statusFilter={statusFilter} tacticFilter={tacticFilter} tactics={tacticOptions} query={query} onFilter={setFilter} onStatusFilter={setStatusFilter} onTacticFilter={setTacticFilter} onQuery={setQuery} onSelect={setSelected} />}
       {activeView === 'mitre' && <Mitre events={alertEvents} onSelect={setSelected} />}
+      {activeView === 'sessions' && isSuperAdmin && <Sessions session={session} onError={setInitialError} onSignOut={onSignedOut} />}
+      {activeView === 'profile' && <Profile session={session} onSignOut={onSignedOut} />}
     </main>
     {selected && <Detail alert={selected} statusSaving={statusSaving} statusError={statusError} onClose={() => { setSelected(null); setStatusError('') }} onStatus={updateStatus} />}
   </div>
