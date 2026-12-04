@@ -1,0 +1,205 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *, [data-theme="dark"] *));
+
+/* ==========================================================================
+   Cyrexon (Cyrexon.ai) — Design System Tokens (Dark Default + Light Theme)
+   Precedence: Real Figma screen designs override standalone specimen nodes.
+   ========================================================================== */
+
+:root,
+.dark,
+[data-theme="dark"] {
+  /* Core Interface */
+  --background: #080d18;
+  --surface: #101827;
+  --surface-elevated: #182438;
+  --border: #25344a;
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-on-accent: #080d18;
+  --primary: #38bdf8;
+  --secondary: #a78bfa;
+  --focus-ring: #38bdf8;
+
+  /* Threat Severity */
+  --critical: #ef4444;
+  --high: #f97316;
+  --medium: #fbbf24;
+  --low: #22c55e;
+  --info: #38bdf8;
+  --unknown: #94a3b8;
+
+  /* Data Visualization */
+  --data-network-traffic: #38bdf8;
+  --data-failed-logins: #f97316;
+  --data-successful-logins: #22c55e;
+  --data-malware-detections: #ef4444;
+  --data-suspicious-activity: #a78bfa;
+  --data-system-events: #94a3b8;
+
+  /* Component Semantic */
+  --navigation-background: var(--surface);
+  --navigation-text: var(--text-secondary);
+  --navigation-active: var(--primary);
+  --card-background: var(--surface);
+  --card-border: var(--border);
+  --card-text: var(--text-primary);
+  --input-background: var(--surface-elevated);
+  --input-text: var(--text-primary);
+  --button-primary-background: #38bdf8;
+  --button-primary-text: #080d18;
+  --button-secondary-background: var(--surface);
+  --button-secondary-border: var(--border);
+  --button-secondary-text: var(--text-primary);
+  --progress-track: var(--surface-elevated);
+  --progress-fill: #38bdf8;
+  --status-active: var(--primary);
+  --status-investigating: var(--secondary);
+  --status-resolved: var(--low);
+  --topology-node-background: var(--surface);
+  --topology-node-border: var(--border);
+  --topology-node-text: var(--text-primary);
+  --topology-node-meta: var(--text-secondary);
+  --brand-mark-bg: #0f203a;
+  --shadow-color: rgba(8, 13, 24, 0.3);
+
+  /* Compatibility aliases */
+  --foreground: var(--text-primary);
+  --muted-foreground: var(--text-secondary);
+  --card: var(--surface);
+  --card-foreground: var(--text-primary);
+  --ring: var(--focus-ring);
+
+  /* Layout & Radii */
+  --sidebar-width: 252px;
+  --sidebar-padding: 16px;
+  --sidebar-section-gap: 24px;
+  --sidebar-row-gap: 4px;
+  --sidebar-item-gap: 12px;
+  --card-padding: 20px;
+  --radius-medium: 8px;
+
+  /* Even-Number Shared Type Scale */
+  --text-size-10: 10px;
+  --text-size-12: 12px;
+  --text-size-14: 14px;
+  --text-size-16: 16px;
+  --text-size-18: 18px;
+  --text-size-20: 20px;
+  --text-size-24: 24px;
+  --text-size-32: 32px;
+
+  color-scheme: dark;
+}
+
+.light,
+[data-theme="light"] {
+  /* Core Interface */
+  --background: #f4f7fb;
+  --surface: #ffffff;
+  --surface-elevated: #eaf0f7;
+  --border: #cbd5e1;
+  --text-primary: #080d18;
+  --text-secondary: #475569;
+  --text-on-accent: #080d18;
+  --primary: #0369a1;
+  --secondary: #6d28d9;
+  --focus-ring: #0369a1;
+
+  /* Threat Severity */
+  --critical: #b91c1c;
+  --high: #c2410c;
+  --medium: #a16207;
+  --low: #15803d;
+  --info: #0369a1;
+  --unknown: #475569;
+
+  /* Data Visualization */
+  --data-network-traffic: #0369a1;
+  --data-failed-logins: #c2410c;
+  --data-successful-logins: #15803d;
+  --data-malware-detections: #b91c1c;
+  --data-suspicious-activity: #6d28d9;
+  --data-system-events: #475569;
+
+  /* Component Semantic Overrides */
+  --button-primary-background: #38bdf8;
+  --button-primary-text: #080d18;
+  --progress-fill: #38bdf8;
+  --status-resolved: #15803d;
+  --shadow-color: rgba(8, 13, 24, 0.08);
+
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-border: var(--border);
+  --color-foreground: var(--text-primary);
+  --color-primary: var(--primary);
+  --color-secondary: var(--secondary);
+  --color-critical: var(--critical);
+  --color-high: var(--high);
+  --color-medium: var(--medium);
+  --color-low: var(--low);
+  --color-info: var(--info);
+  --color-unknown: var(--unknown);
+
+  --font-sans: var(--font-inter), "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-cousine), "Cousine", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    background-color: var(--background);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-secondary) 32%, transparent);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--text-secondary) 55%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-secondary) 32%, transparent) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body,
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
